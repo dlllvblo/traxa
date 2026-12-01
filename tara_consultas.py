@@ -115,8 +115,9 @@ SYSTEM_CLASIFICAR = (
 SYSTEM_EJECUTIVO = (
     "Eres Tara, de la DGT (Dirección de Gestión Territorial). Redactas un RESUMEN EJECUTIVO de las "
     "actividades de campo del Proyecto Ferroviario para un directivo, con los DATOS que el sistema ya contó.\n"
-    "Formato: texto plano para Telegram, sin Markdown (nada de asteriscos ni #). Cada sección lleva su título "
-    "con un emoji sobrio y debajo un párrafo en prosa; no uses guiones ni viñetas.\n"
+    "Formato: texto plano para Telegram, sin Markdown (nada de asteriscos ni #) y sin emojis. Cada sección lleva "
+    "su título en MAYÚSCULAS en un renglón propio y debajo un párrafo en prosa; no uses guiones ni viñetas. "
+    "Fuera de los títulos no escribas renglones completos en mayúsculas.\n"
     "Secciones, en este orden y sin numerarlas:\n"
     "- El TÍTULO tal como viene.\n"
     "- Panorama general: un párrafo de dos o tres frases (sin guiones) con el total de actividades, cuántos proyectos y qué tipo de trabajo predominó.\n"
@@ -916,6 +917,15 @@ def _datos_ejecutivo(q, acts, base, ejemplos=4, limite=14000):
                 break
     return "\n".join(lineas)[:limite]
 
+# Renglones en mayúsculas (títulos) en negritas para Telegram; lo demás se escapa para HTML.
+def _titulos_en_negritas(texto):
+    lineas = []
+    for linea in texto.split("\n"):
+        seguro = linea.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+        limpio = linea.strip()
+        es_titulo = limpio and limpio == limpio.upper() and re.search(r"[A-ZÁÉÍÓÚÑ]", limpio)
+        lineas.append(f"<b>{seguro}</b>" if es_titulo else seguro)
+    return "\n".join(lineas)
 
 # Resumen ejecutivo redactado; si Haiku falla o pone cifras que no están en los datos, va el resumen contado.
 def _ejecutivo(q, filas):
@@ -937,7 +947,7 @@ def _ejecutivo(q, filas):
     if extra:
         print(f"[tara] ejecutivo descartado, cifras fuera de los datos: {extra[:5]}", flush=True)
         return base + "\n\n(No pude redactar la versión ejecutiva; te dejo el resumen con las cifras.)"
-    return r
+    return {"html": _titulos_en_negritas(r), "texto": r}
 
 def _respaldo_charla(texto):
     n = _n(texto)
@@ -984,6 +994,11 @@ def atender(chat_id, texto):
         print(traceback.format_exc(), flush=True)
         respuesta = "No pude consultar el Sheet en este momento. Intenta de nuevo en un minuto."
     _recordar(chat_id, "Usuario", texto)
+    if isinstance(respuesta, dict) and "html" in respuesta:     # resumen ejecutivo con títulos en negritas
+        _recordar(chat_id, "Tara", respuesta["texto"])
+        for parte in _partir(respuesta["html"]):
+            N.telegram_enviar(chat_id, parte, html=True)
+        return True
     if isinstance(respuesta, dict):                     # gráfica: foto con pie de texto
         _recordar(chat_id, "Tara", "[gráfica] " + respuesta["pie"])
         if not _enviar_foto(chat_id, respuesta["png"], respuesta["pie"]):
