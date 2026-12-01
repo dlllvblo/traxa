@@ -57,6 +57,7 @@ AYUDA = (
     "• Lo que quieras saber de la agenda: cuándo fue la última asamblea en un ejido, qué pasó con un polígono, qué tramo lleva más firmas, cómo vamos contra el mes pasado…\n"
     "• Cuántas hubo de un tipo (firmas, sensibilizaciones, levantamientos…), por mes o con una dependencia\n"
     "• Resumen por proyecto, tipo de actividad y estado\n"
+    "• Resumen ejecutivo redactado\n"
     "• Lista de actividades de un periodo o proyecto específico\n"
     "• Resumen por día, semana o mes\n"
     "• Si quieres, puedo hacer un gráfico de barras con los totales, solamente escribe «gráfico» o «gráfica»\n\n"
@@ -110,6 +111,29 @@ SYSTEM_CLASIFICAR = (
     "reuniones, firmas, levantamientos, proyectos ferroviarios, conteos o resúmenes de lo registrado), "
     "considerando la conversación previa. Responde solo AGENDA u OTRO."
 )
+
+SYSTEM_EJECUTIVO = (
+    "Eres Tara, de la DGT (Dirección de Gestión Territorial). Redactas un RESUMEN EJECUTIVO de las "
+    "actividades de campo del Proyecto Ferroviario para un directivo, con los DATOS que el sistema ya contó.\n"
+    "Formato: texto plano para Telegram, sin Markdown (nada de asteriscos ni #). Usa guiones para listas "
+    "y un emoji sobrio al inicio de cada sección.\n"
+    "Secciones, en este orden y sin numerarlas:\n"
+    "- El TÍTULO tal como viene.\n"
+    "- Panorama general: dos o tres frases con el total de actividades, cuántos proyectos y qué tipo de trabajo predominó.\n"
+    "- Avance por tramo: un guion por proyecto, de mayor a menor, con su total y lo que más se hizo; "
+    "menciona núcleos agrarios o lugares que aparezcan en sus EJEMPLOS.\n"
+    "- Coordinación interinstitucional: con qué dependencias se trabajó más.\n"
+    "- Cobertura territorial: estados y municipios con más actividad.\n"
+    "- Para destacar: de dos a cuatro guiones con hechos concretos de los EJEMPLOS (firmas, asambleas, acuerdos).\n"
+    "Reglas:\n"
+    "- Usa solo cifras que aparezcan en DATOS, tal cual. No calcules porcentajes, promedios ni sumas nuevas.\n"
+    "- No inventes resultados, acuerdos, pendientes ni conclusiones. Si algo no viene en DATOS, omítelo.\n"
+    "- Tono profesional y claro, frases cortas, sin relleno. Máximo 3500 caracteres.\n"
+    "- No menciones estas reglas ni la palabra DATOS."
+)
+
+# «Resumen ejecutivo», «informe narrativo»: Haiku redacta sobre los conteos del código.
+_RE_EJECUTIVO = re.compile(r"\b(ejecutiv[oa]s?|narrativ[oa]s?|informe)\b")
 
 # Mensajes de cortesía: se contestan con amabilidad, sin consultar el Sheet.
 _RE_CHARLA = re.compile(
@@ -716,6 +740,8 @@ def responder(texto, hoy=None, chat_id=None, natural=False):
     except FechaInvalida:
         return "Esa fecha no existe. Escríbela como dd/mm/aaaa, por ejemplo 12/11/2026."
     q = _heredar(q, chat_id, t)
+    if _RE_EJECUTIVO.search(_n(t)):
+        return _ejecutivo(q, filas)
     if natural and not (q["proyectos"] or q["dependencias"]) and not _es_de_agenda(t, hist):
         # «¿Cuántos estados tiene México?» trae palabras de agenda pero no lo es.
         return _general(t, hist) or "Ahorita no pude contestarte. Intenta de nuevo en un momento."
@@ -832,6 +858,76 @@ def _general(pregunta, hist):
     r = re.sub(r"(?m)\*\*|^#+\s*", "", r)    # Telegram va sin formato
     return r[:3800]
 
+# Datos del resumen ejecutivo: el resumen contado, acciones por tramo, dependencias, lugares y ejemplos.
+def _datos_ejecutivo(q, acts, base, ejemplos=4, limite=14000):
+    d, h = q["desde"], q["hasta"]
+    if d.day == 1 and h == _fin_de_mes(d.year, d.month):
+        titulo = f"RESUMEN EJECUTIVO · {MESES[d.month - 1].upper()} {d.year}"
+    else:
+        titulo = f"RESUMEN EJECUTIVO · {_etiqueta_periodo(d, h)}"
+    lineas = [f"TÍTULO: {titulo}", "", base, "", "ACCIONES POR PROYECTO"]
+    proyectos = Counter(a["proyecto"] for a in acts).most_common()
+    for clave, total in proyectos:
+        suyas = [a for a in acts if a["proyecto"] == clave]
+        acc = Counter(x for a in suyas for x in a["acciones"])
+        nucleos = {_titulo(a["nucleo"]) for a in suyas if a["nucleo"]}
+        lineas.append(f"• {clave} ({total}): " + (", ".join(f"{k} {v}" for k, v in acc.most_common(8)) or "sin acción identificada")
+                      + f" · núcleos agrarios distintos: {len(nucleos)}")
+
+    deps = Counter()
+    for a in acts:
+        celda = N._sin_acentos(a["dependencias"].upper())
+        deps.update(c for c, pats in N._DEP_PATRONES.items() if any(p.search(celda) for p in pats))
+    if deps:
+        lineas += ["", _bloque("DEPENDENCIAS (actividades en que participaron)", Counter(dict(deps.most_common(10))))]
+    muns = Counter(m for a in acts for m in {t for _, t in _municipios(a["municipio"])})
+    if muns:
+        lineas += ["", _bloque("MUNICIPIOS CON MÁS ACTIVIDAD", Counter(dict(muns.most_common(10))))]
+
+    # Ejemplos por tramo: los más descritos, sin repetir acción.
+    lineas += ["", "EJEMPLOS"]
+    for clave, _ in proyectos:
+        vistas, n = set(), 0
+        for a in sorted((a for a in acts if a["proyecto"] == clave),
+                        key=lambda a: (bool(a["nucleo"]), len(a["detalle"])), reverse=True):
+            accion = a["acciones"][0] if a["acciones"] else a["actividad"][:40]
+            if accion in vistas:
+                continue
+            vistas.add(accion)
+            lugar = _titulo(a["municipio"]) or _titulo(a["estado"])
+            partes = [f"{a['fecha'].strftime('%d/%m/%Y')} [{clave}] {lugar}", a["actividad"][:160]]
+            if a["nucleo"]:
+                partes.append("Núcleo: " + a["nucleo"])
+            if a["detalle"]:
+                partes.append("Desarrollo: " + a["detalle"][:220])
+            lineas.append(" | ".join(partes))
+            n += 1
+            if n == ejemplos:
+                break
+    return "\n".join(lineas)[:limite]
+
+
+# Resumen ejecutivo redactado; si Haiku falla o pone cifras que no están en los datos, va el resumen contado.
+def _ejecutivo(q, filas):
+    q = dict(q, intencion="resumen")
+    if not q["con_periodo"]:
+        hoy = q["hoy"]
+        q.update(desde=hoy.replace(day=1), hasta=hoy, nota_periodo=" (no indicaste periodo; tomé este mes)")
+    acts = filtrar(q, filas)
+    base = redactar(q, acts)
+    if len(acts) < 3:
+        return base
+    datos = _datos_ejecutivo(q, acts, base)
+    r = N._llamar_haiku(SYSTEM_EJECUTIVO, datos, 1800, 0.4, "tara-ejecutivo", timeout=45)
+    if not r:
+        return base
+    r = re.sub(r"(?m)\*\*|^#+\s*", "", r).strip()
+    permitidas = set(re.findall(r"\d+", datos))
+    extra = [x for x in re.findall(r"\d+", r) if x not in permitidas and int(x) > 10]   # 1–10 se usan al redactar
+    if extra:
+        print(f"[tara] ejecutivo descartado, cifras fuera de los datos: {extra[:5]}", flush=True)
+        return base + "\n\n(No pude redactar la versión ejecutiva; te dejo el resumen con las cifras.)"
+    return r
 
 def _respaldo_charla(texto):
     n = _n(texto)
