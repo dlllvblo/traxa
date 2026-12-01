@@ -119,12 +119,16 @@ SYSTEM_EJECUTIVO = (
     "y un emoji sobrio al inicio de cada sección.\n"
     "Secciones, en este orden y sin numerarlas:\n"
     "- El TÍTULO tal como viene.\n"
-    "- Panorama general: dos o tres frases con el total de actividades, cuántos proyectos y qué tipo de trabajo predominó.\n"
+    "- Panorama general: un párrafo de dos o tres frases (sin guiones) con el total de actividades, cuántos proyectos y qué tipo de trabajo predominó.\n"
+    "- Trabajo del RAN: dos o tres frases con lo que viene en PARTICIPACIÓN DEL RAN (total, tramos y acciones principales). "
+    "Es la institución para la que trabajamos: dale el lugar principal.\n"
     "- Avance por tramo: un guion por proyecto, de mayor a menor, con su total y lo que más se hizo; "
-    "menciona núcleos agrarios o lugares que aparezcan en sus EJEMPLOS.\n"
-    "- Coordinación interinstitucional: con qué dependencias se trabajó más.\n"
+    "agrega como máximo dos ejemplos de sus EJEMPLOS (núcleo agrario o lugar).\n"
+    "- Coordinación interinstitucional: con qué dependencias se trabajó más. Si una aparece en casi todas "
+    "las actividades, dilo en una frase y destaca a las demás.\n"
     "- Cobertura territorial: estados y municipios con más actividad.\n"
-    "- Para destacar: de dos a cuatro guiones con hechos concretos de los EJEMPLOS (firmas, asambleas, acuerdos).\n"
+    "- Para destacar: de dos a cuatro guiones con hechos concretos de los EJEMPLOS (firmas, asambleas, acuerdos) "
+    "que NO hayas mencionado en Avance por tramo.\n"
     "Reglas:\n"
     "- Usa solo cifras que aparezcan en DATOS, tal cual. No calcules porcentajes, promedios ni sumas nuevas.\n"
     "- No inventes resultados, acuerdos, pendientes ni conclusiones. Si algo no viene en DATOS, omítelo.\n"
@@ -880,6 +884,12 @@ def _datos_ejecutivo(q, acts, base, ejemplos=4, limite=14000):
         deps.update(c for c, pats in N._DEP_PATRONES.items() if any(p.search(celda) for p in pats))
     if deps:
         lineas += ["", _bloque("DEPENDENCIAS (actividades en que participaron)", Counter(dict(deps.most_common(10))))]
+    # El RAN aparte: es la institución para la que trabaja la DGT.
+    ran = [a for a in acts if any(p.search(N._sin_acentos(a["dependencias"].upper())) for p in N._DEP_PATRONES["RAN"])]
+    if ran:
+        lineas += ["", f"PARTICIPACIÓN DEL RAN: {len(ran)} actividades",
+                   "Por proyecto: " + ", ".join(f"{k} {v}" for k, v in Counter(a["proyecto"] for a in ran).most_common()),
+                   "Acciones: " + ", ".join(f"{k} {v}" for k, v in Counter(x for a in ran for x in a["acciones"]).most_common(8))]
     muns = Counter(m for a in acts for m in {t for _, t in _municipios(a["municipio"])})
     if muns:
         lineas += ["", _bloque("MUNICIPIOS CON MÁS ACTIVIDAD", Counter(dict(muns.most_common(10))))]
