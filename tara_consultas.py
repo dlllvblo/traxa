@@ -917,6 +917,18 @@ def _datos_ejecutivo(q, acts, base, ejemplos=4, limite=14000):
                 break
     return "\n".join(lineas)[:limite]
 
+# Títulos de sección del resumen ejecutivo, como deben quedar.
+SECCIONES = ["PANORAMA GENERAL", "TRABAJO DEL RAN", "AVANCE POR TRAMO", "COORDINACIÓN INTERINSTITUCIONAL",
+             "COBERTURA TERRITORIAL", "PARA DESTACAR"]
+
+
+# Cada título en su propio renglón y en mayúsculas, aunque Haiku lo pegue al párrafo («Panorama general: …»).
+def _separar_titulos(texto):
+    for s in SECCIONES:
+        patron = re.escape(s).replace("Ó", "[OÓ]").replace(r"\ ", r"\s+")
+        texto = re.sub(rf"(?im)^[ \t]*{patron}[ \t]*:?[ \t]*\n?", f"\n{s}\n", texto)
+    return re.sub(r"\n{3,}", "\n\n", texto).strip()
+
 # Renglones en mayúsculas (títulos) en negritas para Telegram; lo demás se escapa para HTML.
 def _titulos_en_negritas(texto):
     lineas = []
@@ -941,7 +953,7 @@ def _ejecutivo(q, filas):
     r = N._llamar_haiku(SYSTEM_EJECUTIVO, datos, 1800, 0.4, "tara-ejecutivo", timeout=45)
     if not r:
         return base
-    r = re.sub(r"(?m)\*\*|^#+\s*", "", r).strip()
+    r = _separar_titulos(re.sub(r"(?m)\*\*|^#+\s*", "", r))
     permitidas = set(re.findall(r"\d+", datos))
     extra = [x for x in re.findall(r"\d+", r) if x not in permitidas and int(x) > 10]   # 1–10 se usan al redactar
     if extra:
