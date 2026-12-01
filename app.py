@@ -1919,14 +1919,14 @@ _mensajes_buffer = {}  # chat_id -> {"texto": str, "timer": Timer}
 BUFFER_DELAY = 10  # segundos de espera para juntar fragmentos partidos por Telegram
 
 # Envía un mensaje de Telegram (silencioso si falla).
-def telegram_enviar(chat_id, texto):
+def telegram_enviar(chat_id, texto, html=False):
     token = os.environ.get("TELEGRAM_BOT_TOKEN")
     if not token:
         return
     try:
         requests.post(
             f"https://api.telegram.org/bot{token}/sendMessage",
-            json={"chat_id": chat_id, "text": texto},
+            json={"chat_id": chat_id, "text": texto, **({"parse_mode": "HTML"} if html else {})},
             timeout=10,
         )
     except requests.RequestException:
