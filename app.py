@@ -581,7 +581,7 @@ NOMEN_RE = re.compile(
     r'(?im)^\s*(?:Nomenclaturas?|Pol[ií]gonos?)\s*:\s*(.+?)\s*$'
 )
 
-INLINE_NOM_RE = re.compile(r'\b[A-Z]{2,4}-[A-Z]{2,4}-P?\d{1,4}(?:-\d+)?\b')
+INLINE_NOM_RE = re.compile(r'\b[A-Z]{2,4}-[A-Z]{2,4}-P?\d{1,4}(?:-[A-Z]?\d+[A-Z]?)?\b')   # también AP-TEC-019-2D y AP-TEC-014-D1
 
 def extraer_nomenclaturas(bloque):
     """Extrae códigos de 'Nomenclaturas:/Polígonos:', ya sea en la MISMA línea
@@ -987,6 +987,9 @@ def procesar_agenda(texto):
     texto = re.sub(r'(?m)^([ \t]*)\*[ \t]+', r'\1- ', texto)
     texto = texto.replace('*', '')
     texto = re.sub(r'(?m)^\s*_+|_+\s*$', '', texto)
+    texto = re.sub(r'(?im)^([ \t]*(?:\d+[ \t]*[.\-][ \t]*)?(?:Hora|Asisten?|Asistentes?|Ubicaci[oó]n|Descripci[oó]n|Municipios?))[ \t]+:', r'\1:', texto)   # «Hora :» → «Hora:»
+    texto = re.sub(r'(?m)^([ \t]*(?i:Asisten?|Asistentes?))[ \t]+(?=[A-ZÁÉÍÓÚÑ])', r'\1: ', texto)                              # «Asiste SEDATU» → «Asiste: SEDATU»
+    texto = re.sub(r'(?im)^([ \t]*Pol[ií]gonos)[ \t]*$', r'\1:', texto)                                                         # «Polígonos» sola, con la lista abajo
 
     # --- PROYECTO ---
     # "Proyecto:" al inicio de línea tiene prioridad sobre "Agenda ..." (encabezado con fecha).
