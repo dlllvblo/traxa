@@ -245,119 +245,172 @@ def resumen(d):
 
 # Arma el archivo de Word con el mismo contenido que la página.
 def _word(d):
+    import html
+    import os
     from docx import Document
-    from docx.enum.table import WD_TABLE_ALIGNMENT
-    from docx.enum.text import WD_ALIGN_PARAGRAPH
-    from docx.oxml import OxmlElement
-    from docx.oxml.ns import qn
-    from docx.shared import Cm, Pt, RGBColor
-
-    GUINDA, DORADO, GRIS = RGBColor(0xA4, 0x21, 0x45), RGBColor(0xA8, 0x80, 0x3F), RGBColor(0x5A, 0x46, 0x36)
-    doc = Document()
-    for s in doc.sections:
-        s.left_margin = s.right_margin = Cm(2)
-        s.top_margin = s.bottom_margin = Cm(1.8)
-    base = doc.styles["Normal"]
-    base.font.name = "Noto Sans"
-    base.font.size = Pt(10)
-
-    def parrafo(texto, tam=10, negrita=False, color=None, centro=False, espacio=4):
-        p = doc.add_paragraph()
-        if centro:
-            p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-        p.paragraph_format.space_after = Pt(espacio)
-        r = p.add_run(texto)
-        r.font.size, r.bold = Pt(tam), negrita
-        if color is not None:
-            r.font.color.rgb = color
-        return p
-
-    def sombrear(celda, hexa):
-        sh = OxmlElement("w:shd")
-        sh.set(qn("w:val"), "clear"); sh.set(qn("w:color"), "auto"); sh.set(qn("w:fill"), hexa)
-        celda._tc.get_or_add_tcPr().append(sh)
-
-    def tabla(titulo, encabezados, filas, anchos):
-        parrafo(titulo, 12, True, GUINDA, espacio=3).paragraph_format.space_before = Pt(10)
+    from docx.oxml import parse_xml
+ 
+    GUINDA, DORADO, ARENA, GRIS, LINEA = "691C32", "A57F2C", "F5F0E8", "6F6F6F", "D9CBB4"
+    ANCHO = 8838                                  # ancho útil de la hoja en twips (carta, márgenes de 3 cm)
+    W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
+    SIN = "".join(f'<w:{x} w:val="nil"/>' for x in ("top", "left", "bottom", "right", "insideH", "insideV"))
+    LINEAS = (f'<w:top w:val="nil"/><w:left w:val="nil"/><w:bottom w:val="single" w:sz="6" w:color="{GUINDA}"/>'
+              f'<w:right w:val="nil"/><w:insideH w:val="single" w:sz="4" w:color="{LINEA}"/><w:insideV w:val="nil"/>')
+ 
+    # Un tramo de texto con su formato (tamaño en medios puntos: 18 = 9 pt).
+    def run(t, sz=18, b=False, color=None, caps=False):
+        rpr = ('<w:rFonts w:ascii="Noto Sans" w:eastAsia="Noto Sans" w:hAnsi="Noto Sans" w:cs="Noto Sans"/>'
+               + ("<w:b/><w:bCs/>" if b else "") + ("<w:caps/>" if caps else "")
+               + (f'<w:color w:val="{color}"/>' if color else "")
+               + f'<w:sz w:val="{sz}"/><w:szCs w:val="{sz}"/><w:lang w:val="es-MX"/>')
+        return f'<w:r><w:rPr>{rpr}</w:rPr><w:t xml:space="preserve">{html.escape(str(t), quote=False)}</w:t></w:r>'
+ 
+    # Un párrafo; el orden dentro de pPr importa (keepNext, pageBreakBefore, pBdr, spacing, jc).
+    def par(runs, jc="left", antes=0, despues=0, junto=False, salto=False, borde=None, linea=None):
+        ppr = (("<w:keepNext/>" if junto else "") + ("<w:pageBreakBefore/>" if salto else "")
+               + (f'<w:pBdr><w:bottom w:val="single" w:sz="8" w:space="2" w:color="{borde}"/></w:pBdr>' if borde else "")
+               + f'<w:spacing w:before="{antes}" w:after="{despues}"'
+               + (f' w:line="{linea}" w:lineRule="auto"' if linea else "") + "/>" + f'<w:jc w:val="{jc}"/>')
+        return f"<w:p><w:pPr>{ppr}</w:pPr>{runs}</w:p>"
+ 
+    def celda(contenido, w, fondo=None, arriba=False, margen=None):
+        return (f'<w:tc><w:tcPr><w:tcW w:w="{w}" w:type="dxa"/>'
+                + (f'<w:shd w:val="clear" w:color="auto" w:fill="{fondo}"/>' if fondo else "")
+                + (f'<w:tcMar><w:top w:w="{margen}" w:type="dxa"/><w:bottom w:w="{margen}" w:type="dxa"/></w:tcMar>' if margen is not None else "")
+                + f'<w:vAlign w:val="{"top" if arriba else "center"}"/></w:tcPr>{contenido}</w:tc>')
+ 
+    def tbl(filas, anchos, bordes, margen=85):
+        grid = "".join(f'<w:gridCol w:w="{a}"/>' for a in anchos)
+        return (f'<w:tbl><w:tblPr><w:tblW w:w="{sum(anchos)}" w:type="dxa"/><w:tblBorders>{bordes}</w:tblBorders>'
+                f'<w:tblLayout w:type="fixed"/><w:tblCellMar><w:left w:w="{margen}" w:type="dxa"/>'
+                f'<w:right w:w="{margen}" w:type="dxa"/></w:tblCellMar></w:tblPr><w:tblGrid>{grid}</w:tblGrid>{"".join(filas)}</w:tbl>')
+ 
+    # Barra dorada proporcional al % (una tablita de 2 celdas: llena y vacía).
+    def barra(pct, w):
+        a = max(int(w * pct / 100), 20)
+        vacia = lambda ww, f: (f'<w:tc><w:tcPr><w:tcW w:w="{ww}" w:type="dxa"/><w:shd w:val="clear" w:color="auto" w:fill="{f}"/></w:tcPr>'
+                               '<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="120" w:lineRule="exact"/></w:pPr></w:p></w:tc>')
+        fila = f'<w:tr><w:trPr><w:trHeight w:val="120" w:hRule="exact"/></w:trPr>{vacia(a, DORADO)}{vacia(w - a, "EFE7DA")}</w:tr>'
+        # Una celda de Word siempre debe terminar en párrafo, aunque contenga una tabla.
+        return tbl([fila], [a, w - a], SIN, 0) + '<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="20" w:lineRule="exact"/></w:pPr></w:p>'
+ 
+    # Tabla de datos: encabezado guinda que se repite en cada hoja y renglones con franja arena.
+    def tabla(encabezados, filas, anchos, alin, col_barra=None, porcentajes=None, clave=False):
         if not filas:
-            parrafo("Sin registros en el periodo.", 9, color=GRIS)
-            return
-        t = doc.add_table(rows=1, cols=len(encabezados))
-        t.style = "Table Grid"
-        t.alignment = WD_TABLE_ALIGNMENT.CENTER
-        for i, h in enumerate(encabezados):
-            c = t.rows[0].cells[i]
-            c.text = ""
-            r = c.paragraphs[0].add_run(h)
-            r.bold, r.font.size, r.font.color.rgb = True, Pt(9), RGBColor(0xFF, 0xFF, 0xFF)
-            sombrear(c, "A42145")
-        for fila in filas:
-            celdas = t.add_row().cells
-            for i, valor in enumerate(fila):
-                celdas[i].text = ""
-                r = celdas[i].paragraphs[0].add_run(str(valor))
-                r.font.size = Pt(9)
-                if i and isinstance(valor, (int, float)) or (i and str(valor).endswith("%")):
-                    celdas[i].paragraphs[0].alignment = WD_ALIGN_PARAGRAPH.RIGHT
-        for fila in t.rows:
-            for i, ancho in enumerate(anchos):
-                fila.cells[i].width = Cm(ancho)
-
+            return par(run("Sin registros en el periodo.", 16, color=GRIS), despues=80)
+        out = ['<w:tr><w:trPr><w:tblHeader/><w:trHeight w:val="300"/></w:trPr>'
+               + "".join(celda(par(run(e, 15, True, "FFFFFF", True), a), w, GUINDA) for e, w, a in zip(encabezados, anchos, alin))
+               + "</w:tr>"]
+        for i, f in enumerate(filas):
+            fondo = ARENA if i % 2 else None
+            celdas = []
+            for j, (valor, w, a) in enumerate(zip(f, anchos, alin)):
+                if j == col_barra:
+                    celdas.append(celda(barra(porcentajes[i], w - 170), w, fondo))
+                else:
+                    resalta = clave and j == 0          # la clave del proyecto va en guinda y negritas
+                    celdas.append(celda(par(run(valor, 16, resalta, GUINDA if resalta else None), a), w, fondo))
+            out.append('<w:tr><w:trPr><w:cantSplit/><w:trHeight w:val="260"/></w:trPr>' + "".join(celdas) + "</w:tr>")
+        return tbl(out, anchos, LINEAS)
+ 
+    def titulo(t, salto=False):
+        return par(run(t.upper(), 19, True, GUINDA), antes=200, despues=80, junto=True, salto=salto, borde=DORADO)
+ 
+    # Dos bloques lado a lado (tabla sin bordes de 3 columnas: bloque, espacio, bloque).
+    def lado(a, b, wa, hueco=280):
+        wb = ANCHO - wa - hueco
+        fin = '<w:p><w:pPr><w:spacing w:after="0"/></w:pPr></w:p>'
+        return tbl(["<w:tr>" + celda(a + fin, wa, arriba=True) + celda("<w:p/>", hueco) + celda(b + fin, wb, arriba=True) + "</w:tr>"],
+                   [wa, hueco, wb], SIN)
+ 
     def pct(n):
-        return f"{round(n / d['total'] * 100)}%" if d["total"] else "0%"
-
+        return round(n / d["total"] * 100) if d["total"] else 0
+ 
     v = d["ventana"]
-    parrafo("TRAXA", 22, True, GUINDA, centro=True, espacio=0)
-    parrafo("REPORTE EJECUTIVO DE ACTIVIDADES", 11, True, DORADO, centro=True, espacio=2)
-    parrafo(f"Del {v['desde_txt']} al {v['hasta_txt']}", 11, centro=True, espacio=10)
-
-    kpi = doc.add_table(rows=2, cols=4)
-    kpi.alignment = WD_TABLE_ALIGNMENT.CENTER
-    valores = [(d["total"], "Actividades"),
-               (len([p for p in d["proyectos"] if p["clave"] != "OTRO"]), "Proyectos ferroviarios"),
-               (len(d["estados"]), "Estados"),
-               (len(d["dependencias"]), "Dependencias")]
-    for i, (n, etiqueta) in enumerate(valores):
-        a, b = kpi.rows[0].cells[i], kpi.rows[1].cells[i]
-        a.text = b.text = ""
-        r = a.paragraphs[0].add_run(f"{n:,}")
-        r.bold, r.font.size, r.font.color.rgb = True, Pt(20), GUINDA
-        r2 = b.paragraphs[0].add_run(etiqueta)
-        r2.font.size, r2.font.color.rgb = Pt(8), GRIS
-        a.paragraphs[0].alignment = b.paragraphs[0].alignment = WD_ALIGN_PARAGRAPH.CENTER
-
-    parrafo("Resumen ejecutivo", 12, True, GUINDA, espacio=3).paragraph_format.space_before = Pt(12)
-    p = parrafo(d.get("resumen") or _resumen_base(d), 10, espacio=6)
-    p.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
-
-    tabla("Actividades por proyecto ferroviario", ["Clave", "Proyecto", "Actividades", "%"],
-          [(x["clave"], x["nombre"], x["n"], pct(x["n"])) for x in d["proyectos"]], [2, 9.5, 3, 2])
-    tabla("Actividades por categoría", ["Categoría", "Conceptos"],
-          [(x["nombre"], x["n"]) for x in d["categorias"]]
-          + ([("Sin categoría asignada", d["sin_categoria"])] if d["sin_categoria"] else []), [13.5, 3])
-    tabla("Distribución por estado", ["Estado", "Actividades", "%"],
-          [(x["nombre"], x["n"], pct(x["n"])) for x in d["estados"]], [11.5, 3, 2])
-    tabla("Dependencias participantes", ["Dependencia", "Actividades"],
-          [(x["nombre"], x["n"]) for x in d["dependencias"]], [13.5, 3])
+    cuerpo = [
+        par(run("REPORTE EJECUTIVO DE ACTIVIDADES", 26, True, GUINDA), "center", despues=20),
+        par(run("TRAXA · Seguimiento de la agenda de campo del Proyecto Ferroviario", 17, True, DORADO), "center", despues=20),
+        par(run(f"Del {v['desde_txt']} al {v['hasta_txt']}", 17, color=GRIS), "center", despues=200),
+    ]
+ 
+    # Indicadores: número grande en guinda con su etiqueta abajo.
+    kpis = [(d["total"], "Actividades"),
+            (len([p for p in d["proyectos"] if p["clave"] != "OTRO"]), "Proyectos ferroviarios"),
+            (len(d["estados"]), "Estados"),
+            (len(d["dependencias"]), "Dependencias")]
+    w = ANCHO // 4
+    bordes_kpi = (f'<w:top w:val="single" w:sz="12" w:color="{DORADO}"/><w:left w:val="nil"/>'
+                  f'<w:bottom w:val="single" w:sz="4" w:color="{LINEA}"/><w:right w:val="nil"/>'
+                  f'<w:insideH w:val="nil"/><w:insideV w:val="single" w:sz="4" w:color="{LINEA}"/>')
+    cuerpo.append(tbl(["<w:tr>" + "".join(
+        celda(par(run(f"{n:,}", 40, True, GUINDA), "center") + par(run(e.upper(), 13, True, GRIS), "center", despues=40), w, margen=60)
+        for n, e in kpis) + "</w:tr>"], [w] * 4, bordes_kpi))
+ 
+    cuerpo.append(titulo("Resumen ejecutivo"))
+    cuerpo.append(par(run(d.get("resumen") or _resumen_base(d), 18), "both", linea=276))
+ 
+    cuerpo.append(titulo("Actividades por proyecto ferroviario"))
+    cuerpo.append(tabla(["Clave", "Proyecto", "Actividades", "%", "Participación"],
+                        [(x["clave"], x["nombre"], x["n"], f"{pct(x['n'])}%", "") for x in d["proyectos"]],
+                        [900, 3300, 1250, 800, 2588], ["left", "left", "center", "center", "left"],
+                        col_barra=4, porcentajes=[pct(x["n"]) for x in d["proyectos"]], clave=True))
+ 
+    cuerpo.append(titulo("Actividades por categoría", salto=True))
+    cats = [(x["nombre"], x["n"]) for x in d["categorias"]]
+    if d["sin_categoria"]:
+        cats.append(("Sin categoría asignada", d["sin_categoria"]))
+    cuerpo.append(tabla(["Categoría", "Conceptos"], cats, [7238, 1600], ["left", "center"]))
+ 
+    # Estado (con barras) a la izquierda; tipo de propiedad y serie de tiempo a la derecha.
+    unidad = d["serie"]["unidad"]
+    izq = titulo("Distribución por estado") + tabla(
+        ["Estado", "Act.", "%", ""], [(x["nombre"], x["n"], f"{pct(x['n'])}%", "") for x in d["estados"]],
+        [1700, 800, 700, 1800], ["left", "center", "center", "left"],
+        col_barra=3, porcentajes=[pct(x["n"]) for x in d["estados"]])
+    der = (titulo("Tipo de propiedad") + tabla(["Tipo", "Act.", "%"],
+                                                [(x["nombre"], x["n"], f"{pct(x['n'])}%") for x in d["propiedad"]],
+                                                [1558, 1000, 1000], ["left", "center", "center"])
+           + titulo(f"Actividades por {unidad}") + tabla([unidad.capitalize(), "Actividades"],
+                                                          [(str(x["etiqueta"]).capitalize(), x["n"]) for x in d["serie"]["puntos"]],
+                                                          [1558, 2000], ["left", "center"]))
+    cuerpo.append(lado(izq, der, 5000))
+ 
+    # Dependencias y empresas lado a lado en hoja nueva (si no hay empresas, dependencias a todo lo ancho).
+    deps = [(x["nombre"], x["n"]) for x in d["dependencias"]]
     if d["empresas"]:
-        tabla("Empresas y supervisión de obra", ["Participante", "Actividades"],
-              [(x["nombre"], x["n"]) for x in d["empresas"]], [13.5, 3])
-    tabla("Tipo de propiedad", ["Tipo", "Actividades", "%"],
-          [(x["nombre"], x["n"], pct(x["n"])) for x in d["propiedad"]], [11.5, 3, 2])
-    tabla("Municipios con más actividades", ["Municipio", "Actividades"],
-          [(x["nombre"], x["n"]) for x in d["municipios"]], [13.5, 3])
-    tabla(f"Actividades por {d['serie']['unidad']}", [d["serie"]["unidad"].capitalize(), "Actividades"],
-          [(x["etiqueta"], x["n"]) for x in d["serie"]["puntos"]], [13.5, 3])
-
+        cuerpo.append('<w:p><w:r><w:br w:type="page"/></w:r></w:p>')
+        cuerpo.append(lado(titulo("Dependencias participantes") + tabla(["Dependencia", "Actividades"], deps, [2700, 1500], ["left", "center"]),
+                           titulo("Empresas y supervisión de obra") + tabla(["Participante", "Actividades"],
+                                                                           [(x["nombre"], x["n"]) for x in d["empresas"]],
+                                                                           [2858, 1500], ["left", "center"]), 4200))
+    else:
+        cuerpo.append(titulo("Dependencias participantes", salto=True))
+        cuerpo.append(tabla(["Dependencia", "Actividades"], deps, [7238, 1600], ["left", "center"]))
+ 
+    cuerpo.append(titulo("Municipios con más actividades"))
+    cuerpo.append(tabla(["Municipio", "Actividades"], [(x["nombre"], x["n"]) for x in d["municipios"]],
+                        [7238, 1600], ["left", "center"]))
+ 
     if request.args.get("listado") == "1":
-        doc.add_page_break()
-        tabla("Listado de actividades", ["Fecha", "Hora", "Proy.", "Municipio", "Actividad"],
-              [(a["fecha"], a["hora"], a["proyecto"], a["municipio"], a["actividad"])
-               for a in d["actividades"]], [2.2, 1.4, 1.6, 3.3, 8])
-
-    parrafo(f"Registro Agrario Nacional · Dirección de Gestión Territorial — Generado el {d['generado']}",
-            8, color=GRIS, centro=True).paragraph_format.space_before = Pt(14)
-
+        cuerpo.append(titulo("Listado de actividades", salto=True))
+        cuerpo.append(tabla(["Fecha", "Hora", "Proy.", "Municipio", "Actividad"],
+                            [(a["fecha"], a["hora"], a["proyecto"], a["municipio"], a["actividad"]) for a in d["actividades"]],
+                            [1150, 750, 800, 1700, 4438], ["left", "left", "left", "left", "left"]))
+ 
+    cuerpo.append(par(run(f"Fuente: TRAXA, agenda de campo de la Dirección de Gestión Territorial. Generado el {d['generado']}.", 14, color=GRIS),
+                      "right", antes=200))
+ 
+    # Se abre la hoja membretada y se cambia su cuerpo; encabezado, pie y márgenes se quedan.
+    plantilla = os.path.join(os.path.dirname(os.path.abspath(__file__)), "plantillas", "hoja_2026.docx")
+    doc = Document(plantilla)
+    body = doc.element.body
+    for hijo in list(body):
+        if not hijo.tag.endswith("}sectPr"):
+            body.remove(hijo)
+    fin = body[-1]                                # sectPr: debe quedar al final del cuerpo
+    for hijo in list(parse_xml(f"<w:body {W}>{''.join(cuerpo)}</w:body>")):
+        fin.addprevious(hijo)
+ 
     salida = io.BytesIO()
     doc.save(salida)
     salida.seek(0)

@@ -5,3 +5,4 @@ __pycache__/
 venv/
 agenda.txt
 .Rhistory
+.claude/
