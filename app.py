@@ -1164,7 +1164,7 @@ def procesar_agenda(texto):
         if _idx_frontera is not None:
             linea_principal = linea_principal[:_idx_frontera].strip()
 
-        linea_principal = re.sub(r'^\d{1,2}:\d{2}\s*(?:hrs?)?\.?\s*[-–—]\s*', '', linea_principal, flags=re.IGNORECASE).strip()
+        linea_principal = re.sub(r'^\d{1,2}:\d{2}\s*(?:h(?:oras?|rs?)\b\.?|[ap]\.?\s*m\b\.?)?\s*[-–—,]?\s*', '', linea_principal, flags=re.IGNORECASE).strip()   # «10:00 horas Medición…» sin guion
         linea_principal = re.sub(r'(?i)^\s*buen[oa]s?\s+(?:noches|tardes|d[ií]as)[\s,\.]*', '', linea_principal).strip()
         linea_principal = re.sub(r'(?i)^\s*adicional\s+a\s+la\s+agenda[^,]*,\s*', '', linea_principal).strip()
         linea_principal = re.sub(r'(?i)^\s*del\s+Frente\s+\d+[\s,]*', '', linea_principal).strip()
